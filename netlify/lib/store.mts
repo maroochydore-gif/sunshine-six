@@ -69,11 +69,12 @@ export function memoryKV(): KV {
   };
 }
 
-let kv: KV | null = null;
+// Build the Blobs client fresh on every call. Netlify gives each invocation its own
+// short-lived access token, so a client cached in a warm function goes stale and
+// fails with "Token expired".
 export function db(): KV {
   if ((globalThis as any).__SS_KV) return (globalThis as any).__SS_KV;
-  if (!kv) kv = blobsKV();
-  return kv;
+  return blobsKV();
 }
 
 /** Read many keys in parallel with a concurrency limit. */
