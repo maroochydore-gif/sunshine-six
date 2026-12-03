@@ -1,6 +1,7 @@
 // End-to-end API test against the real handler with an in-memory store.
 import { memoryKV } from "./store.bundle.mjs";
 globalThis.__SS_KV = memoryKV();
+// Note: api.bundle.mjs has its own copy of the test platform (emails and sheet tabs are recorded, not sent).
 process.env.ADMIN_PASSWORD = "local-test-pw-123";
 process.env.SESSION_SECRET = "local-test-secret";
 const { default: handler } = await import("./api.bundle.mjs");
@@ -10,7 +11,7 @@ const ok = (cond, label, extra = "") => { if (cond) { pass++; console.log("PASS"
 async function call(method, path, body, token) {
   const headers = { "content-type": "application/json" };
   if (token) headers.authorization = "Bearer " + token;
-  const res = await handler(new Request("https://sunshinesix.netlify.app/api" + path, { method, headers, body: body ? JSON.stringify(body) : undefined }), { waitUntil: (p) => p });
+  const res = await handler(new Request("https://example.test/api" + path, { method, headers, body: body ? JSON.stringify(body) : undefined }), { waitUntil: (p) => p });
   const data = await res.json().catch(() => ({}));
   return { status: res.status, data };
 }
@@ -77,16 +78,20 @@ r = await call("POST", "/admin/messages/generate", { trigger: "scorecard", week:
 ok(r.status === 200 || r.status === 400, "message generator responds cleanly", JSON.stringify(r.data).slice(0, 200));
 r = await call("GET", "/admin/email/preview", null, A);
 ok(r.status === 200, "welcome email preview works", JSON.stringify(r.data).slice(0, 150));
-r = await call("GET", "/admin/sheet/script", null, A);
-ok(r.status === 200, "Google Sheet script download works", String(r.status));
+r = await call("GET", "/admin/sheet/info", null, A);
+ok(r.status === 200, "Google Sheet info loads", String(r.status));
 r = await call("POST", "/admin/sheet/sync", {}, A);
-ok(r.status === 200, "sheet sync responds cleanly (no sheet yet)", JSON.stringify(r.data).slice(0, 200));
+ok(r.status === 200 && r.data.ok, "sheet sync writes the report tabs", JSON.stringify(r.data).slice(0, 200));
 r = await call("GET", "/admin/backup", null, A);
-ok(r.status === 200, "backup export works");
+ok(r.status === 200 && r.data.data, "backup export works");
+const backup = r.data;
 r = await call("POST", "/admin/demo/clear", {}, A);
 ok(r.status === 200, "demo data clears", JSON.stringify(r.data).slice(0, 200));
 r = await call("GET", "/me", null, P);
 ok(r.status === 200, "real participant still there after demo clear");
+r = await call("POST", "/admin/restore", { data: backup }, A);
+ok(r.status === 200 && r.data.restored > 0, "backup restore works", JSON.stringify(r.data));
+r = await call("POST", "/admin/demo/clear", {}, A);
 r = await call("GET", "/nope");
 ok(r.status === 404, "unknown route returns 404");
 

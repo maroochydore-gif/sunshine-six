@@ -1,15 +1,12 @@
 {
   "name": "sunshine-six",
   "version": "1.0.0",
-  "description": "Sunshine Six: 6 week summer attendance app for Studio Pilates Maroochydore",
+  "description": "Sunshine Six: 6 week summer attendance app for Studio Pilates Maroochydore (GitHub Pages + Google Apps Script)",
   "scripts": {
-    "test": "esbuild netlify/functions/api.mts --bundle --platform=node --format=esm --outfile=tests/api.bundle.mjs --log-level=warning && esbuild netlify/lib/store.mts --bundle --platform=node --format=esm --outfile=tests/store.bundle.mjs --log-level=warning && node tests/api.test.mjs"
+    "build": "node scripts/build.mjs",
+    "test": "npm run build && esbuild server/api.mts --bundle --platform=node --format=esm --outfile=tests/api.bundle.mjs --log-level=warning && esbuild server/store.mts --bundle --platform=node --format=esm --outfile=tests/store.bundle.mjs --log-level=warning && node tests/api.test.mjs && node tests/gas.test.mjs"
   },
   "license": "UNLICENSED",
-  "dependencies": {
-    "@netlify/blobs": "^11.1.12",
-    "@netlify/functions": "^6.1.2"
-  },
   "type": "module",
   "private": true,
   "devDependencies": {

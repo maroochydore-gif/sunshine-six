@@ -7,23 +7,62 @@ function esc(s) {
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
+/** Web address of these pages, e.g. https://maroochydore-gif.github.io/sunshine-six */
+const APP_BASE = location.origin + location.pathname.replace(/\/[^/]*$/, "");
+
+/**
+ * Calls the Sunshine Six back end (the Google Apps Script web app set in config.js).
+ * Everything is sent as one plain-text POST so the browser can talk to Google directly.
+ */
 async function api(path, { method = "GET", body, token } = {}) {
-  const headers = { "content-type": "application/json" };
-  if (token) headers.authorization = "Bearer " + token;
+  const url = window.SUNSHINE_SIX_API;
+  if (!url) throw new Error("The app isn't connected to its Google Apps Script yet (config.js).");
   let res;
   try {
-    res = await fetch("/api" + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ method, path, body, token: token || undefined, base: APP_BASE }),
+      redirect: "follow",
+    });
   } catch (e) {
     throw new Error("Can't reach the server. Check your connection and try again.");
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
+  const reply = await res.json().catch(() => null);
+  if (!reply || typeof reply.status !== "number") throw new Error("The server didn't answer properly. Please try again.");
+  const data = reply.body || {};
+  if (reply.status >= 400) {
     const err = new Error(data.error || "Something went wrong.");
-    err.status = res.status;
+    err.status = reply.status;
     throw err;
   }
   return data;
 }
+
+/** Photos and mission images: <img data-file="key"> is filled in automatically. */
+const fileCache = new Map();
+// The admin page keeps its login in A, the participant app in S (both defined by the page's own script).
+const fileToken = () => (typeof A !== "undefined" && A.token) || (typeof S !== "undefined" && S.token) || "";
+function fileSrc(key) {
+  if (!fileCache.has(key)) {
+    const p = api("/file/" + encodeURIComponent(key), { token: fileToken() }).then((f) => `data:${f.type};base64,${f.data}`);
+    p.catch(() => fileCache.delete(key));
+    fileCache.set(key, p);
+  }
+  return fileCache.get(key);
+}
+function hydrateFiles(root = document) {
+  root.querySelectorAll("img[data-file]:not([data-loaded])").forEach((img) => {
+    img.dataset.loaded = "1";
+    fileSrc(img.dataset.file)
+      .then((src) => {
+        img.src = src;
+        if (img.dataset.full !== undefined) img.dataset.full = src;
+      })
+      .catch(() => {});
+  });
+}
+new MutationObserver(() => hydrateFiles()).observe(document.documentElement, { childList: true, subtree: true });
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

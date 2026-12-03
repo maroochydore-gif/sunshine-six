@@ -23,9 +23,6 @@ const S_ = () => A.d.settings;
 const srcLabel = { import: "Imported", sync: "Synced", manual: "Manual", demo: "Demo" };
 const typeLabel = (t) => (t === "member" ? "Member" : "Pack holder");
 const demo = (x) => (x?.demo || String(x?.pid || x?.id || "").startsWith("DEMO-") ? '<span class="demo-tag">DEMO</span>' : "");
-function fileUrl(key) {
-  return `/api/file/${encodeURIComponent(key)}?t=${encodeURIComponent(A.token)}`;
-}
 
 function logout() {
   sessionStorage.removeItem("ss_admin");
@@ -44,7 +41,7 @@ function renderLogin(msg = "") {
       <div id="le">${msg ? `<div class="err">${esc(msg)}</div>` : ""}</div>
       <button class="btn block big">Log in</button>
     </form>
-    <p class="tiny muted center mt mb0"><a href="/">Back to the participant app</a></p></div></div>`;
+    <p class="tiny muted center mt mb0"><a href="./">Back to the participant app</a></p></div></div>`;
   $("#lf").onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -84,7 +81,7 @@ function render() {
   <div class="shell"><aside class="side">
     <div class="brand">Sunshine <span>Six</span></div><div class="sub">Admin</div>
     ${PAGES.map(([k, l]) => `<a href="#/${k}" class="${A.page === k ? "active" : ""}">${l}${c[k] ? `<span class="n">${c[k]}</span>` : ""}</a>`).join("")}
-    <div class="who">Logged in as <b style="color:#fff">${esc(A.name)}</b><br><button id="lo">Log out</button> · <a href="/" target="_blank" style="display:inline;padding:0;color:#e9a27f">Open app</a></div>
+    <div class="who">Logged in as <b style="color:#fff">${esc(A.name)}</b><br><button id="lo">Log out</button> · <a href="./" target="_blank" style="display:inline;padding:0;color:#e9a27f">Open app</a></div>
   </aside><section class="content" id="pg"></section></div>`;
   $("#lo").onclick = logout;
   const fn = { overview: pgOverview, participants: pgParticipants, attendance: pgAttendance, import: pgImport, missions: pgMissions, submissions: pgSubmissions, leaderboard: pgLeaderboard, scorecards: pgScorecards, reports: pgReports, settings: pgSettings }[A.page];
@@ -575,7 +572,7 @@ function pgMissions(el) {
       <div class="eyebrow" style="color:var(--terra)">${m.kind === "always" ? "Always on" : `Week ${m.week} · ${fmtDate(r.start, true)} to ${fmtDate(m.deadline || r.end, true)}`} · ${m.category === "photo" ? "Photo mission" : "Bonus mission"}${m.theme ? " · " + esc(m.theme) : ""}</div>
       <h3>${esc(m.title)}</h3><p class="small">${esc(m.description)}</p>
       <div class="row small"><span class="pill">+${m.points} pts${m.weeklyCap ? `, cap ${m.weeklyCap}/week` : ""}</span><span class="pill">Accepts: ${m.accepts.join(", ")}</span>${m.social ? '<span class="pill">Social</span>' : ""}${m.lead ? '<span class="pill">Friend lead</span>' : ""}<span class="pill">${subs.length} submissions · ${subs.filter((x) => x.status === "pending").length} pending</span></div>
-      ${m.image ? `<img src="/api/file/${encodeURIComponent(m.image)}" style="max-height:140px;border-radius:10px;margin-top:10px">` : ""}
+      ${m.image ? `<img data-file="${esc(m.image)}" style="max-height:140px;border-radius:10px;margin-top:10px">` : ""}
       <div class="row mt"><button class="btn sm ghost ed" data-id="${m.id}">Edit</button><label class="btn sm ghost">Upload image<input type="file" accept="image/*" hidden class="mimg" data-id="${m.id}"></label>
       <button class="btn sm ghost" onclick="location.hash='#/submissions';A.f.subMission='${m.id}'">Submissions</button></div></div>`;
   }).join("")}`;
@@ -640,7 +637,7 @@ function pgSubmissions(el) {
   ${list.map((x) => {
     const p = P(x.pid);
     return `<div class="card sub-card">
-      <div class="ph">${x.photo ? `<img src="${fileUrl(x.photo)}" alt="" data-full="${fileUrl(x.photo)}" class="zoom">` : `<span class="small muted">${x.link ? "Link" : "Text"} entry</span>`}</div>
+      <div class="ph">${x.photo ? `<img data-file="${esc(x.photo)}" alt="" data-full="" class="zoom">` : `<span class="small muted">${x.link ? "Link" : "Text"} entry</span>`}</div>
       <div>
         <div class="row between"><div><b>${esc(x.firstName)}</b>${demo(x)} <span class="small muted">· ${esc(x.missionTitle)} · week ${x.week} · ${fmtDateTime(x.submittedAt)}</span></div>
         <span class="badge ${x.status === "approved" ? "ok" : x.status === "rejected" ? "bad" : "warn"}">${x.status}${x.status === "approved" ? " +" + x.points : ""}</span></div>
@@ -761,7 +758,7 @@ async function pgScorecards(el) {
     { label: "Streak", get: "streak" }, { label: "Bonus points", get: "bonusPoints" }, { label: "Rank", get: (c) => (c.optedIn ? c.rank || "" : "Opted out") }, { label: "Next mission", get: "nextMission" }, { label: "Message", get: "message" },
   ]));
   $("#scPrint").onclick = () => {
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Sunshine Six scorecards week ${w}</title><link rel="stylesheet" href="${location.origin}/styles.css"><style>body{padding:20px}.modal{box-shadow:none;margin:0 auto 20px;border:1px solid #e4d8ca}</style></head><body>${sc.cards.map((c) => `<div class="modal print-card">${scorecardHTML(c)}</div>`).join("")}</body></html>`;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Sunshine Six scorecards week ${w}</title><link rel="stylesheet" href="${APP_BASE}/styles.css"><style>body{padding:20px}.modal{box-shadow:none;margin:0 auto 20px;border:1px solid #e4d8ca}</style></head><body>${sc.cards.map((c) => `<div class="modal print-card">${scorecardHTML(c)}</div>`).join("")}</body></html>`;
     downloadFile(`sunshine-six-scorecards-week${w}.html`, html, "text/html");
   };
   $$(".gen").forEach((b) => (b.onclick = async () => {
@@ -825,7 +822,7 @@ function pgReports(el) {
   <div class="grid g3">
     ${[["rParts", "Participants", "All registration details and progress"], ["rAtt", "Attendance records", "Every class counted, with source"], ["rWeekly", "Weekly progress", "One row per participant per week"],
       ["rLb", "Leaderboards", "All weeks, all participants"], ["rSubs", "Mission submissions", "Status, points and consent"],
-      ["rMsgs", "Notification log", "Every generated, approved and sent message"], ["rAudit", "Audit log", "Manual attendance, points and admin changes"], ["rBackup", "Full backup (JSON)", "Download a complete copy of the database"]]
+      ["rMsgs", "Notification log", "Every generated, approved and sent message"], ["rAudit", "Audit log", "Manual attendance, points and admin changes"], ["rBackup", "Full backup (JSON)", "Download a complete copy of the database"], ["rRestore", "Restore a backup", "Load a backup file (records with the same ID are replaced)"]]
       .map(([id, l, dsc]) => `<button class="tile" id="${id}" style="text-align:left;cursor:pointer;font:inherit"><div style="font-weight:800">${l}</div><div class="s">${dsc}</div></button>`).join("")}
   </div>
   <div class="card mt"><h3>Audit log</h3><p class="small muted">Latest 300 admin actions. Every manual attendance change, point change, approval, setting change and import is recorded.</p>
@@ -846,10 +843,37 @@ function pgReports(el) {
   $("#rSubs").onclick = () => downloadFile(`sunshine-six-submissions-${d.today}.csv`, toCSV(d.submissions, [{ label: "Participant", get: "firstName" }, { label: "Mission", get: "missionTitle" }, { label: "Week", get: "week" }, { label: "Status", get: "status" }, { label: "Points", get: "points" }, { label: "OK to share", get: (x) => (x.shareConsent ? "Yes" : "No") }, { label: "Link", get: "link" }, { label: "Text", get: "text" }]));
   $("#rMsgs").onclick = () => downloadFile(`sunshine-six-notification-log-${d.today}.csv`, toCSV(d.messages, [{ label: "Created", get: "createdAt" }, { label: "To", get: "firstName" }, { label: "Mobile", get: "mobile" }, { label: "Type", get: "trigger" }, { label: "Week", get: "week" }, { label: "Message", get: "text" }, { label: "Status", get: "status" }, { label: "Approved by", get: "approvedBy" }, { label: "Sent at", get: "sentAt" }, { label: "Sent via", get: "sentVia" }]));
   $("#rAudit").onclick = () => downloadFile(`sunshine-six-audit-${d.today}.csv`, toCSV(d.audit, [{ label: "When", get: "at" }, { label: "Who", get: "by" }, { label: "Action", get: "action" }, { label: "Details", get: (a) => JSON.stringify(a.detail) }]));
+  $("#rRestore").onclick = () => {
+    const inp = document.createElement("input");
+    inp.type = "file";
+    inp.accept = ".json,application/json";
+    inp.onchange = async () => {
+      const f = inp.files[0];
+      if (!f) return;
+      let data;
+      try {
+        data = JSON.parse(await f.text());
+      } catch (e) {
+        return toast("That file isn't a Sunshine Six backup.", 5000);
+      }
+      if (!confirm(`Load "${f.name}"? Records in the file replace any with the same ID.`)) return;
+      try {
+        const r = await aapi("/admin/restore", { method: "POST", body: { data } });
+        toast(`Restored ${r.restored} records`, 5000);
+        refresh(true);
+      } catch (e) {
+        toast(e.message, 6000);
+      }
+    };
+    inp.click();
+  };
   $("#rBackup").onclick = async () => {
-    const res = await fetch("/api/admin/backup", { headers: { authorization: "Bearer " + A.token } });
-    if (!res.ok) return toast("Backup failed");
-    downloadFile(`sunshine-six-backup-${d.today}.json`, await res.blob());
+    try {
+      const b = await aapi("/admin/backup");
+      downloadFile(`sunshine-six-backup-${d.today}.json`, JSON.stringify(b, null, 1), "application/json");
+    } catch (e) {
+      toast("Backup failed");
+    }
   };
 }
 function auditText(a) {
@@ -866,16 +890,16 @@ function auditText(a) {
 }
 
 // ---------- Settings ----------
+const sheetLink = () => A.d.sheetUrl || "https://docs.google.com/spreadsheets/d/1Ecg8HOySpDz2E-fPDzbcxwcVLSKcmy0O9l7z81KRuSM/edit";
 function sheetStatusHTML() {
   const st = A.d.sheet;
-  if (!S_().sheetsWebhookUrl) return `<p class="small muted mb0">Not connected yet. Set it up in <a href="#/settings">Settings</a>.</p>`;
   if (!st) return `<p class="small muted mb0">Connected. Waiting for the first sync.</p>`;
   return `<p class="small mb0">${st.ok ? `<span class="badge ok">Up to date</span> Last synced ${fmtDateTime(st.lastOkAt || st.lastAt)}${st.rows ? ` · ${st.rows} rows` : ""}` : `<span class="badge bad">Sync problem</span> ${esc(st.error || "")}${st.lastOkAt ? `<br><span class="tiny muted">Last good sync ${fmtDateTime(st.lastOkAt)}</span>` : ""}`}</p>`;
 }
 
 function pgSettings(el) {
   const s = S_();
-  const appUrl = s.appUrl || location.origin;
+  const appUrl = s.appUrl || APP_BASE;
   el.innerHTML = pageTop("Settings", "Challenge configuration") + `
   <div class="grid g2">
     <form class="card" id="sf">
@@ -896,7 +920,7 @@ function pgSettings(el) {
       <label class="check"><input type="checkbox" name="registrationOpen" ${s.registrationOpen ? "checked" : ""}><span>Registrations open (Second Wind joiners can sign up during the challenge)</span></label>
       <h3 class="mt2">Admin accounts</h3>
       <label class="f"><span>Admin emails (one per line)</span><textarea name="adminEmails" style="min-height:70px">${esc((s.adminEmails || ["maroochydore@studiopilates.com"]).join("\n"))}</textarea></label>
-      <p class="tiny muted">maroochydore@studiopilates.com is always an admin. All admins use the team password (ADMIN_PASSWORD in Netlify).</p>
+      <p class="tiny muted">maroochydore@studiopilates.com is always an admin. All admins use the team password (ADMIN_PASSWORD in the Apps Script project settings).</p>
       <h3 class="mt2">Studio socials (used in missions)</h3>
       <label class="f"><span>Instagram link</span><input type="url" name="instagramUrl" value="${esc(s.instagramUrl)}"></label>
       <label class="f"><span>Instagram handle to tag</span><input type="text" name="instagramHandle" value="${esc(s.instagramHandle)}"></label>
@@ -907,32 +931,21 @@ function pgSettings(el) {
       <div class="card"><h3>Registration QR code</h3><p class="small muted">Print this for reception. It opens the sign-up page.</p>
         <div id="qr" style="background:#fff;padding:16px;border-radius:14px;display:inline-block"></div>
         <p class="small"><b>${esc(appUrl)}</b></p><div class="row"><button class="btn sm ghost" id="qrDl">Download QR</button><button class="btn sm ghost" id="cpUrl">Copy link</button></div></div>
-      <div class="card" id="sheetCard"><div class="row between"><h3>Google Sheet</h3>${s.sheetsWebhookUrl ? '<span class="badge ok">Connected</span>' : '<span class="badge warn">Not connected</span>'}</div>
-        <p class="small">Every registration, login, app visit, mission and progress update is copied to the <b>sunshine six</b> Google Sheet automatically (within about a minute, plus a catch-up every 10 minutes).</p>
+      <div class="card" id="sheetCard"><div class="row between"><h3>Google Sheet</h3><span class="badge ok">Connected</span></div>
+        <p class="small">The app runs inside the <b>sunshine six</b> Google Sheet, so it's always connected. Every registration, login, app visit, mission and progress update shows up in the sheet's tabs (within about a minute, plus a catch-up every 10 minutes).</p>
+        <p class="tiny muted">The hidden <b>_db</b> tab is where the app keeps its records. Please don't edit or delete it.</p>
         ${sheetStatusHTML()}
-        <details class="more mt" ${s.sheetsWebhookUrl ? "" : "open"}><summary>${s.sheetsWebhookUrl ? "Reconnect or change the sheet" : "Connect the sheet (one-time, about 2 minutes)"}</summary>
-          <ol class="small" style="padding-left:18px">
-            <li>Open the <a href="https://docs.google.com/spreadsheets/d/1Ecg8HOySpDz2E-fPDzbcxwcVLSKcmy0O9l7z81KRuSM/edit" target="_blank" rel="noopener">sunshine six Google Sheet</a> (signed in as the sheet's owner).</li>
-            <li>Click <b>Extensions &gt; Apps Script</b>. Delete anything in the editor.</li>
-            <li><button type="button" class="btn sm ghost" id="cpScript">Copy the sync script</button> and paste it in. Click <b>Save</b>.</li>
-            <li>Click <b>Deploy &gt; New deployment</b>, choose type <b>Web app</b>. Set <b>Execute as: Me</b> and <b>Who has access: Anyone</b>. Click <b>Deploy</b> and allow the permissions Google asks for.</li>
-            <li>Back in the editor, choose <b>authorizeEmail</b> in the function menu and click <b>Run</b>, then allow the email permission. (This lets the welcome email send.)</li>
-            <li>Copy the <b>Web app URL</b> (ends in /exec), paste it below and click Connect.</li>
-          </ol>
-          <div class="row"><input type="url" id="sheetUrl" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(s.sheetsWebhookUrl)}" style="flex:1;min-width:200px"><button type="button" class="btn sm" id="sheetSave">Connect</button></div>
-          <p class="tiny muted mt mb0">The script includes a private key so only this app can write to your sheet.</p>
-        </details>
-        <div class="row mt"><button type="button" class="btn sm ghost" id="sheetSync" ${s.sheetsWebhookUrl ? "" : "disabled"}>Sync now</button><a class="btn sm ghost" href="https://docs.google.com/spreadsheets/d/1Ecg8HOySpDz2E-fPDzbcxwcVLSKcmy0O9l7z81KRuSM/edit" target="_blank" rel="noopener">Open sheet</a></div>
+        <div class="row mt"><button type="button" class="btn sm ghost" id="sheetSync">Sync now</button><a class="btn sm ghost" href="${esc(sheetLink())}" target="_blank" rel="noopener">Open sheet</a></div>
       </div>
-      <div class="card" id="emailCard"><div class="row between"><h3>Welcome email</h3>${s.welcomeEmailEnabled ? (s.sheetsWebhookUrl ? '<span class="badge ok">Sending automatically</span>' : '<span class="badge warn">Waiting for Google connection</span>') : '<span class="badge">Off</span>'}</div>
-        <p class="small">Every new sign-up gets a welcome email straight away, sent through the Google connection above. Emails that can't be sent yet are queued and retried every 10 minutes.</p>
+      <div class="card" id="emailCard"><div class="row between"><h3>Welcome email</h3>${s.welcomeEmailEnabled ? '<span class="badge ok">Sending automatically</span>' : '<span class="badge">Off</span>'}</div>
+        <p class="small">Every new sign-up gets a welcome email straight away, sent from the Google account that runs the app. Emails that can't be sent yet are queued and retried every 10 minutes.</p>
         <label class="check"><input type="checkbox" id="weOn" ${s.welcomeEmailEnabled ? "checked" : ""}><span>Send the welcome email automatically</span></label>
         <label class="f"><span>Reply-to address</span><input type="email" id="weReply" value="${esc(s.replyToEmail || "maroochydore@studiopilates.com")}"></label>
         <label class="f"><span>Subject</span><input type="text" id="weSubj" value="${esc(s.welcomeEmailSubject)}"></label>
         <label class="f"><span>Message</span><textarea id="weBody" style="min-height:260px">${esc(s.welcomeEmailBody)}</textarea></label>
         <p class="tiny muted">Placeholders: {client_name} {participant_id} {start_date} {end_date} {instagram} {second_wind_note}. Lines starting with "- " become bullet points. Dashboard and Book your week buttons are added automatically.</p>
         <div class="row"><button type="button" class="btn sm" id="weSave">Save email</button><button type="button" class="btn sm ghost" id="wePrev">Preview</button></div>
-        <div class="row mt"><input type="email" id="weTo" placeholder="Send a test to…" value="maroochydore@studiopilates.com" style="flex:1;min-width:180px"><button type="button" class="btn sm ghost" id="weTest" ${s.sheetsWebhookUrl ? "" : "disabled"}>Send test</button></div>
+        <div class="row mt"><input type="email" id="weTo" placeholder="Send a test to…" value="maroochydore@studiopilates.com" style="flex:1;min-width:180px"><button type="button" class="btn sm ghost" id="weTest">Send test</button></div>
       </div>
       <div class="card"><h3>Integrations</h3>
         ${[["mindbody", "Mindbody API", "Weekly CSV upload is active. Daily API sync and auto-tagging are pending."], ["sms", "SMS sending", "Messages are drafted and approved here, then sent manually or via bulk SMS export."], ["email", "Email sending", "Email templates use the same approved messages."]]
@@ -1006,21 +1019,6 @@ function pgSettings(el) {
       toast("Test email sent. Check the inbox (and spam).", 4000);
     } catch (e) {
       toast(e.message, 6000);
-    }
-  };
-  $("#cpScript").onclick = async () => {
-    const r = await aapi("/admin/sheet/script");
-    copyText(r.code);
-    toast("Script copied. Paste it into Apps Script.");
-  };
-  $("#sheetSave").onclick = async () => {
-    try {
-      await aapi("/admin/settings", { method: "PUT", body: { sheetsWebhookUrl: $("#sheetUrl").value.trim() } });
-      const r = await aapi("/admin/sheet/sync", { method: "POST" });
-      toast(r.ok ? "Connected! Your sheet is filling up now." : r.error || r.skipped, 5000);
-      refresh(true);
-    } catch (e) {
-      toast(e.message, 5000);
     }
   };
   $("#sheetSync").onclick = async () => {

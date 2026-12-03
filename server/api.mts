@@ -1,12 +1,11 @@
-import type { Config, Context } from "@netlify/functions";
-import { db, getMany, getPrefix } from "../lib/store.mts";
+import { db, getMany, getPrefix } from "./store.mts";
+import { plat } from "./platform.mts";
 import {
   DEFAULT_SETTINGS, CLASS_DAYS, CLASS_TIMES, computeStats, currentWeek, todayStr, weekOf, weekRange, normEmail, normMobile,
   parseDate, normTime, attendanceKey, rankRows, fillTemplate, encouragement, weekMessage, addDays,
-} from "../lib/logic.mts";
-import type { Settings, Participant, AttRecord, Mission, Submission, Adjustment, Stats } from "../lib/logic.mts";
+} from "./logic.mts";
+import type { Settings, Participant, AttRecord, Mission, Submission, Adjustment, Stats } from "./logic.mts";
 
-declare const Netlify: any;
 
 // ---------- helpers ----------
 const json = (data: any, status = 200) =>
@@ -22,11 +21,12 @@ const fail = (status: number, msg: string): never => {
   throw new HttpError(status, msg);
 };
 function env(k: string): string {
-  try {
-    const v = (globalThis as any).Netlify?.env?.get(k);
-    if (v) return v;
-  } catch {}
-  return (globalThis as any).process?.env?.[k] || "";
+  return plat().env(k) || "";
+}
+/** Web address of the app pages (GitHub Pages), sent by the browser with every request. */
+function appBase(req: Request): string {
+  const h = req.headers.get("x-app-base") || "";
+  return /^https?:\/\/\S+$/.test(h) ? h.replace(/\/+$/, "") : new URL(req.url).origin;
 }
 const nowIso = () => new Date().toISOString();
 const ALPH = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -104,8 +104,6 @@ async function ensureSeeded() {
   if (!(await db().set("sys/seeded-v2", { at: nowIso() }, { onlyIfNew: true }))) return;
   // Adds any starter mission that doesn't exist yet. Missions the studio has edited are never overwritten.
   for (const m of starterMissions()) await db().set(`m/${m.id}`, m, { onlyIfNew: true });
-  const s = (await db().get("settings")) || {};
-  if (!s.sheetsSecret) await db().set("settings", { ...s, sheetsSecret: rid(32) });
 }
 
 async function world(): Promise<World> {
@@ -198,12 +196,11 @@ async function saveAtt(pid: string, records: AttRecord[]) {
   await db().set(`att/${pid}`, { pid, records });
 }
 
-async function readImage(dataUrl: string, maxBytes = 4_500_000): Promise<{ buf: ArrayBuffer; type: string }> {
+async function readImage(dataUrl: string, maxBytes = 4_500_000): Promise<{ b64: string; type: string }> {
   const m = String(dataUrl || "").match(/^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/);
   if (!m) fail(400, "Please upload a JPG, PNG or WebP image.");
-  const bin = Uint8Array.from(atob(m![2]), (c) => c.charCodeAt(0));
-  if (bin.byteLength > maxBytes) fail(400, "That image is too large. Please choose a smaller photo.");
-  return { buf: bin.buffer, type: m![1] };
+  if (Math.floor((m![2].length * 3) / 4) > maxBytes) fail(400, "That image is too large. Please choose a smaller photo.");
+  return { b64: m![2], type: m![1] };
 }
 
 // ---------- starter content ----------
@@ -419,10 +416,7 @@ async function register(req: Request) {
   await queueMessage(w, p, "welcome", 0, "system");
   if (s.welcomeEmailEnabled) {
     // Welcome email goes out straight after sign-up (sent through the Google Apps Script). Logged in the notification log.
-    const origin = new URL(req.url).origin;
-    const job = sendWelcomeEmail(p, origin).catch((e) => console.error("welcome email", e));
-    if (reqCtx?.waitUntil) reqCtx.waitUntil(job);
-    else await job;
+    await sendWelcomeEmail(p, appBase(req)).catch((e) => console.error("welcome email", e));
   }
   await logEvent("registered", p, p.startWeek > 1 ? `Second Wind, starts week ${p.startWeek}` : "");
   invalidate();
@@ -563,7 +557,7 @@ async function meSubmit(req: Request) {
   if (b.photo) {
     const img = await readImage(b.photo);
     photo = `sub/${id}`;
-    await db().setBin(photo, img.buf, img.type);
+    await db().setBin(photo, img.b64, img.type);
   }
   const sub: Submission = {
     id, pid: p.id, missionId: m!.id, week, submittedAt: nowIso(), photo, link, text, ownPhotoConfirmed: true,
@@ -604,7 +598,7 @@ async function publicGet(req: Request) {
 async function adminLogin(req: Request) {
   const b = await req.json().catch(() => ({}));
   const pw = env("ADMIN_PASSWORD");
-  if (!pw) fail(503, "Admin password isn't configured yet. Set ADMIN_PASSWORD in Netlify environment variables.");
+  if (!pw) fail(503, "Admin password isn't set yet. Add ADMIN_PASSWORD under Project Settings > Script properties in the Apps Script.");
   const s = await getSettings();
   const email = normEmail(b.email);
   const allowed = (s.adminEmails?.length ? s.adminEmails : DEFAULT_SETTINGS.adminEmails).map(normEmail);
@@ -657,6 +651,7 @@ async function adminData() {
     audit: recentAudit,
     env: { adminConfigured: !!env("ADMIN_PASSWORD") },
     sheet: (await db().get("sys/sheet")) || null,
+    sheetUrl: plat().sheetUrl(),
   });
 }
 
@@ -828,7 +823,7 @@ async function adminMissionImage(by: string, id: string, req: Request) {
   const b = await req.json().catch(() => ({}));
   const img = await readImage(b.image);
   const key = `pub/mission-${id}-${Date.now()}`;
-  await db().setBin(key, img.buf, img.type);
+  await db().setBin(key, img.b64, img.type);
   await db().set(`m/${id}`, { ...m, image: key });
   await audit(by, "mission.image", { id });
   invalidate();
@@ -911,11 +906,6 @@ async function adminSettings(by: string, req: Request) {
     const list = [...new Set(b.adminEmails.map((x: any) => normEmail(x)).filter((x: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(x)))] as string[];
     if (!list.includes("maroochydore@studiopilates.com")) list.unshift("maroochydore@studiopilates.com");
     s.adminEmails = list.slice(0, 10);
-  }
-  if ("sheetsWebhookUrl" in b) {
-    const u = clean(b.sheetsWebhookUrl, 400);
-    if (u && !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)) fail(400, "That doesn't look like an Apps Script web app URL. It should start with https://script.google.com/macros/s/ and end with /exec");
-    s.sheetsWebhookUrl = u;
   }
   if ("integrations" in b) for (const k of ["mindbody", "sms", "email"]) if (b.integrations?.[k]) s.integrations[k] = b.integrations[k] === "configured" ? "configured" : "pending";
   const { smsTemplates, ...rest } = s;
@@ -1029,9 +1019,27 @@ async function adminBackup() {
   const vals = await getMany(keys);
   const out: Record<string, any> = {};
   keys.forEach((k, i) => (out[k] = vals[i]));
-  return new Response(JSON.stringify({ exportedAt: nowIso(), data: out }, null, 1), {
-    headers: { "content-type": "application/json", "content-disposition": `attachment; filename="summer-six-backup-${nowIso().slice(0, 10)}.json"`, "cache-control": "no-store" },
-  });
+  return json({ exportedAt: nowIso(), data: out });
+}
+
+/** Loads a backup file downloaded from the admin (Reports > Download backup). Existing records with the same ID are replaced. */
+async function adminRestore(by: string, req: Request) {
+  const b = await req.json().catch(() => ({}));
+  const data = b?.data?.data || b?.data;
+  if (!data || typeof data !== "object" || Array.isArray(data)) fail(400, "That doesn't look like a Sunshine Six backup file.");
+  let n = 0;
+  for (const [k, v] of Object.entries(data)) {
+    if (typeof k !== "string" || k.startsWith("sys/") || v === null || typeof v !== "object") continue;
+    if (!/^(p|att|m|s|adj|msg|sc|evt|audit|idx|imp|settings)(\/|$)/.test(k)) continue;
+    if (k === "settings") {
+      const cur = (await db().get("settings")) || {};
+      await db().set("settings", { ...v, ...(cur.appUrl ? { appUrl: cur.appUrl } : {}) });
+    } else await db().set(k, v);
+    n++;
+  }
+  await audit(by, "backup.restore", { records: n });
+  invalidate();
+  return json({ ok: true, restored: n });
 }
 
 async function serveFile(req: Request, key: string) {
@@ -1048,12 +1056,11 @@ async function serveFile(req: Request, key: string) {
   }
   const f = await db().getBin(key);
   if (!f) fail(404, "Not found.");
-  return new Response(f!.data, { headers: { "content-type": f!.type, "cache-control": key.startsWith("pub/") ? "public, max-age=86400" : "private, no-store" } });
+  return json({ type: f!.type, data: f!.b64 });
 }
 
 
 // ---------- activity log & Google Sheet sync ----------
-let reqCtx: Context | undefined;
 let syncWanted = false;
 function afterWrite() {
   syncWanted = true;
@@ -1152,8 +1159,6 @@ async function buildSheetTabs(w: World) {
 }
 
 export async function syncSheet(force = false): Promise<any> {
-  const s = await getSettings();
-  if (!s.sheetsWebhookUrl) return { ok: false, skipped: "Google Sheet not connected yet." };
   const st = (await db().get("sys/sheet")) || {};
   if (!force && st.lastAt && Date.now() - Date.parse(st.lastAt) < 45000) {
     await db().set("sys/sheet", { ...st, dirty: true });
@@ -1165,19 +1170,16 @@ export async function syncSheet(force = false): Promise<any> {
   let result: any;
   try {
     const tabs = await buildSheetTabs(w);
-    const res = await fetch(s.sheetsWebhookUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ secret: s.sheetsSecret, tabs }), redirect: "follow" });
-    const text = await res.text();
-    let body: any = {};
-    try { body = JSON.parse(text); } catch { body = { ok: false, error: `Unexpected reply from Google (HTTP ${res.status}). Check the web app is deployed with access set to "Anyone".` }; }
+    const body: any = plat().writeTabs(tabs);
     result = body.ok ? { ok: true, lastAt: started, rows: tabs.reduce((a, t) => a + t.rows.length - 1, 0), dirty: false } : { ok: false, lastAt: started, error: body.error || "Google Sheet rejected the update.", dirty: true };
   } catch (e: any) {
-    result = { ok: false, lastAt: started, error: "Couldn't reach the Google Sheet: " + (e?.message || e), dirty: true };
+    result = { ok: false, lastAt: started, error: "Couldn't update the Google Sheet: " + (e?.message || e), dirty: true };
   }
   await db().set("sys/sheet", { ...st, ...result, lastAttemptAt: started, ...(result.ok ? { lastOkAt: started } : {}) });
   return result;
 }
 
-/** Called every 10 minutes by the scheduled function: pushes any changes that were throttled. */
+/** Called every 10 minutes by the Apps Script timer: retries emails and pushes any changes that were throttled. */
 export async function scheduledSheetSync() {
   const emailed = await retryQueuedEmails().catch((e) => (console.error("email retry", e), 0));
   if (emailed) console.log("welcome emails sent on retry:", emailed);
@@ -1185,85 +1187,6 @@ export async function scheduledSheetSync() {
   if (st.dirty || !st.lastOkAt || Date.now() - Date.parse(st.lastOkAt) > 6 * 3600e3) return await syncSheet(true);
   return { ok: true, skipped: "nothing to sync" };
 }
-
-async function sheetScript() {
-  const s = await getSettings();
-  const code = SHEET_SCRIPT.replace("__SECRET__", s.sheetsSecret);
-  return json({ code });
-}
-
-const SHEET_SCRIPT = `// Sunshine Six -> Google Sheet sync (Studio Pilates Maroochydore)
-// Paste this into Extensions > Apps Script in the "sunshine six" sheet, then Deploy > New deployment > Web app.
-const SECRET = "__SECRET__";
-
-function doPost(e) {
-  const body = JSON.parse(e.postData.contents || "{}");
-  if (body.secret !== SECRET) return reply({ ok: false, error: "Secret doesn't match. Copy the script again from the Sunshine Six admin Settings." });
-  if (body.type === "email") {
-    try {
-      MailApp.sendEmail({ to: body.to, subject: body.subject, htmlBody: body.html, body: body.text, name: body.name, replyTo: body.replyTo });
-      return reply({ ok: true, sent: body.to });
-    } catch (err) {
-      return reply({ ok: false, error: "Email failed: " + String(err) });
-    }
-  }
-  const lock = LockService.getScriptLock();
-  lock.waitLock(25000);
-  try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    (body.tabs || []).forEach(function (t) { writeTab(ss, t.name, t.rows || []); });
-    const blank = ss.getSheetByName("Sheet1");
-    if (blank && blank.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(blank);
-    return reply({ ok: true, at: new Date().toISOString() });
-  } catch (err) {
-    return reply({ ok: false, error: String(err) });
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-// Run this once from the editor (select it, then Run) to approve the email permission.
-function authorizeEmail() {
-  MailApp.getRemainingDailyQuota();
-}
-
-function doGet() {
-  return reply({ ok: true, service: "Sunshine Six sheet sync is running" });
-}
-
-function writeTab(ss, name, rows) {
-  let sh = ss.getSheetByName(name);
-  const isNew = !sh;
-  if (!sh) sh = ss.insertSheet(name);
-  sh.clearContents();
-  if (!rows.length) return;
-  const width = rows.reduce(function (m, r) { return Math.max(m, r.length); }, 1);
-  const data = rows.map(function (r) { const a = r.slice(); while (a.length < width) a.push(""); return a; });
-  if (sh.getMaxColumns() < width) sh.insertColumnsAfter(sh.getMaxColumns(), width - sh.getMaxColumns());
-  if (sh.getMaxRows() < data.length + 1) sh.insertRowsAfter(sh.getMaxRows(), data.length + 1 - sh.getMaxRows());
-  sh.getRange(1, 1, data.length, width).setValues(data);
-  // Hot espresso theme
-  const head = name === "Summary" ? sh.getRange(1, 1, 1, 2) : sh.getRange(1, 1, 1, width);
-  head.setBackground("#2a1f1a").setFontColor("#f7f2eb").setFontWeight("bold");
-  if (name !== "Summary") {
-    sh.setFrozenRows(1);
-    if (data.length > 1) {
-      const body = sh.getRange(2, 1, data.length - 1, width);
-      body.setBackground(null).setFontColor("#2a1f1a");
-      sh.getBandings().forEach(function (b) { b.remove(); });
-      body.applyRowBanding(SpreadsheetApp.BandingTheme.LIGHT_GREY, false, false).setFirstRowColor("#fffdf9").setSecondRowColor("#f1e7da");
-    }
-  } else {
-    sh.getRange(2, 1, data.length - 1, 1).setFontWeight("bold").setFontColor("#964a2e");
-  }
-  if (isNew) sh.autoResizeColumns(1, width);
-}
-
-function reply(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
-}
-`;
-
 
 // ---------- welcome email ----------
 function emailVars(s: Settings, p: Participant, origin: string) {
@@ -1315,19 +1238,11 @@ export function buildWelcomeEmail(s: Settings, p: Participant, origin: string) {
   return { subject, html, text: plain };
 }
 
-async function postToScript(s: Settings, payload: any): Promise<{ ok: boolean; error?: string }> {
-  if (!s.sheetsWebhookUrl) return { ok: false, error: "Google Apps Script not connected yet (Settings > Google Sheet)." };
+function deliverEmail(payload: { to: string; subject: string; html: string; text: string; name: string; replyTo: string }): { ok: boolean; error?: string } {
   try {
-    const res = await fetch(s.sheetsWebhookUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ secret: s.sheetsSecret, ...payload }), redirect: "follow" });
-    const text = await res.text();
-    try {
-      const j = JSON.parse(text);
-      return j.ok ? { ok: true } : { ok: false, error: j.error || "Google rejected the request." };
-    } catch {
-      return { ok: false, error: `Unexpected reply from Google (HTTP ${res.status}).` };
-    }
+    return plat().sendEmail(payload);
   } catch (e: any) {
-    return { ok: false, error: "Couldn't reach Google: " + (e?.message || e) };
+    return { ok: false, error: "Email failed: " + (e?.message || e) };
   }
 }
 
@@ -1337,7 +1252,7 @@ async function sendWelcomeEmail(p: Participant, origin: string, msgId?: string) 
   const id = msgId || `MSG-${Date.now().toString(36).toUpperCase()}${rid(3)}`;
   const prev = msgId ? await db().get(`msg/${msgId}`) : null;
   const base = prev || { id, pid: p.id, firstName: p.firstName, mobile: p.mobile, email: p.email, trigger: "welcome_email", week: 0, channel: "email", text: mail.subject, createdAt: nowIso(), createdBy: "system", attempts: 0, origin };
-  const r = await postToScript(s, { type: "email", to: p.email, subject: mail.subject, html: mail.html, text: mail.text, name: "Studio Pilates Maroochydore", replyTo: s.replyToEmail });
+  const r = deliverEmail({ to: p.email, subject: mail.subject, html: mail.html, text: mail.text, name: "Studio Pilates Maroochydore", replyTo: s.replyToEmail });
   const upd = r.ok
     ? { ...base, status: "sent", sentAt: nowIso(), sentBy: "system", sentVia: "email (automatic)", error: "", attempts: (base.attempts || 0) + 1 }
     : { ...base, status: "queued", error: r.error, attempts: (base.attempts || 0) + 1 };
@@ -1349,7 +1264,7 @@ async function sendWelcomeEmail(p: Participant, origin: string, msgId?: string) 
 /** Retries welcome emails that couldn't be sent yet (e.g. before the Apps Script was connected). */
 async function retryQueuedEmails(limit = 40) {
   const s = await getSettings();
-  if (!s.sheetsWebhookUrl || !s.welcomeEmailEnabled) return 0;
+  if (!s.welcomeEmailEnabled) return 0;
   const queued = (await getPrefix<any>("msg/")).filter((m) => m.channel === "email" && m.status === "queued" && (m.attempts || 0) < 6).slice(0, limit);
   let n = 0;
   for (const m of queued) {
@@ -1367,8 +1282,8 @@ async function adminTestEmail(by: string, req: Request) {
   const to = normEmail(b.to || "");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(to)) fail(400, "Enter an email address to send the test to.");
   const sample: Participant = { id: "SS-TEST1", firstName: "Sam", email: to, mobile: "0400000000", clientType: "member", classDays: [], classTimes: [], instagram: "", leaderboardConsent: true, photoConsent: false, privacyAccepted: true, registeredAt: nowIso(), startWeek: 1, status: "active", mindbodyTagged: false };
-  const mail = buildWelcomeEmail(s, sample, new URL(req.url).origin);
-  const r = await postToScript(s, { type: "email", to, subject: "[TEST] " + mail.subject, html: mail.html, text: mail.text, name: "Studio Pilates Maroochydore", replyTo: s.replyToEmail });
+  const mail = buildWelcomeEmail(s, sample, appBase(req));
+  const r = deliverEmail({ to, subject: "[TEST] " + mail.subject, html: mail.html, text: mail.text, name: "Studio Pilates Maroochydore", replyTo: s.replyToEmail });
   await audit(by, "email.test", { to, ok: r.ok, error: r.error || "" });
   if (!r.ok) fail(502, r.error || "Couldn't send.");
   return json({ ok: true });
@@ -1377,7 +1292,7 @@ async function adminTestEmail(by: string, req: Request) {
 async function adminEmailPreview(req: Request) {
   const s = await getSettings();
   const sample: Participant = { id: "SS-AB3CD", firstName: "Sam", email: "sam@example.com", mobile: "0400000000", clientType: "member", classDays: [], classTimes: [], instagram: "", leaderboardConsent: true, photoConsent: false, privacyAccepted: true, registeredAt: nowIso(), startWeek: 1, status: "active", mindbodyTagged: false };
-  const mail = buildWelcomeEmail(s, sample, new URL(req.url).origin);
+  const mail = buildWelcomeEmail(s, sample, appBase(req));
   return json(mail);
 }
 
@@ -1385,7 +1300,7 @@ async function adminResendEmail(by: string, req: Request) {
   const b = await req.json().catch(() => ({}));
   const p = await db().get(`p/${clean(b.pid, 40)}`);
   if (!p) fail(404, "Participant not found.");
-  const r = await sendWelcomeEmail(p, new URL(req.url).origin);
+  const r = await sendWelcomeEmail(p, appBase(req));
   await audit(by, "email.resend", { pid: p.id, firstName: p.firstName, status: r.status, error: r.error || "" });
   if (r.status !== "sent") fail(502, r.error || "Couldn't send.");
   return json({ ok: true });
@@ -1426,7 +1341,8 @@ async function routeReq(req: Request): Promise<Response> {
       if (M === "DELETE" && seg[1] === "adjust" && seg[2]) return await adminRemoveAdjust(by, seg[2]);
       if (M === "PUT" && r === "settings") return await adminSettings(by, req);
       if (M === "POST" && r === "sheet/sync") return json(await syncSheet(true));
-      if (M === "GET" && r === "sheet/script") return await sheetScript();
+      if (M === "GET" && r === "sheet/info") return json({ url: plat().sheetUrl(), status: (await db().get("sys/sheet")) || {} });
+      if (M === "POST" && r === "restore") return await adminRestore(by, req);
       if (M === "POST" && r === "email/test") return await adminTestEmail(by, req);
       if (M === "GET" && r === "email/preview") return await adminEmailPreview(req);
       if (M === "POST" && r === "email/resend") return await adminResendEmail(by, req);
@@ -1446,16 +1362,9 @@ async function routeReq(req: Request): Promise<Response> {
   }
 }
 
-export default async (req: Request, context?: Context) => {
-  reqCtx = context;
+export default async (req: Request) => {
   syncWanted = false;
   const res = await routeReq(req);
-  if (syncWanted && res.status < 400) {
-    const job = syncSheet(false).catch((e) => console.error("sheet sync", e));
-    if (context?.waitUntil) context.waitUntil(job);
-    else await job;
-  }
+  if (syncWanted && res.status < 400) await syncSheet(false).catch((e) => console.error("sheet sync", e));
   return res;
 };
-
-export const config: Config = { path: "/api/*" };

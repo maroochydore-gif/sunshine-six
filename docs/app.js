@@ -439,7 +439,7 @@ function missionCard(m, me) {
     <div class="eyebrow" style="color:var(--terra)">${label}${m.theme && m.kind !== "always" ? " · " + esc(m.theme) : ""}</div>
     <h3>${esc(m.title)}</h3>
     ${range ? `<div class="tiny muted">${fmtDate(range.start, true)} to ${fmtDate(m.deadline, true)}</div>` : ""}
-    ${m.image ? `<img class="mimg" src="/api/file/${encodeURIComponent(m.image)}" alt="">` : ""}
+    ${m.image ? `<img class="mimg" data-file="${esc(m.image)}" alt="">` : ""}
     <p class="mt">${esc(m.description)}</p>
     ${m.social ? socialButtons(s) : ""}
     ${m.instructions ? `<div class="howto">${esc(m.instructions)}${m.weeklyCap ? `<br><br>Cap: maximum ${m.weeklyCap} approved per week.` : ""}</div>` : ""}
